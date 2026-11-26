@@ -1,0 +1,14 @@
+{
+  "enabled": {"type": "bool", "default": true, "description": "Enable chat forwarding"},
+  "agent_url": {"type": "string", "default": "https://personal-agent.example.lan:4443", "description": "Personal Agent base URL"},
+  "token_file": {"type": "string", "default": "data/personal-agent-bridge/agent.token", "description": "Path to the bearer token file"},
+  "ca_file": {"type": "string", "default": "data/personal-agent-bridge/ca.pem", "description": "Path to the trusted CA bundle, or blank to use system trust"},
+  "principal_id": {"type": "string", "default": "owner", "description": "Personal Agent principal"},
+  "target_personas": {"type": "list", "default": ["V-瓦莱莉"], "description": "Exact AstrBot persona IDs to forward"},
+  "turn_timeout_seconds": {"type": "int", "default": 95, "description": "Personal Agent turn and transcription timeout in seconds"},
+  "enable_audio_transcription": {"type": "bool", "default": true, "description": "Transcribe voice-only messages before forwarding"},
+  "proactive_enabled": {"type": "bool", "default": true, "description": "Subscribe to L3 proactive events"},
+  "proactive_target_umos": {"type": "list", "default": [], "description": "AstrBot unified message origins to receive proactive notifications"},
+  "state_file": {"type": "string", "default": "data/plugin_data/astrbot_plugin_personal_agent_bridge/state.json", "description": "Path to the proactive stream cursor and delivery counters"},
+  "timezone": {"type": "string", "default": "Asia/Shanghai", "description": "Timezone sent with Personal Agent turns"}
+}
