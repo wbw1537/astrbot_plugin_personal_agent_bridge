@@ -1,5 +1,7 @@
 # AstrBot Personal Agent Bridge
 
+This bridge selects channel sessions and consumes the Personal Agent turn and proactive SSE contracts. See the [Personal Agent system architecture](https://github.com/wbw1537/personal-agent/blob/codex/homeview-agent/ARCHITECTURE.md) for dependency and contract ownership.
+
 AstrBot (`>=4.29.4,<5`) plugin that routes selected AstrBot personas to a standalone [Personal Agent](https://github.com/wbw1537/personal-agent) over TLS-verified SSE (`POST /v1/turn`), optionally transcribes voice-only messages (`POST /v1/audio/transcriptions`), and delivers L3 proactive notifications (`GET /v1/events/stream`) into configured AstrBot sessions while leaving other personas untouched.
 
 ## Features
