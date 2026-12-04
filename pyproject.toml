@@ -1,6 +1,6 @@
 [project]
 name = "astrbot-plugin-personal-agent-bridge"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.12"
 dependencies = ["aiohttp>=3.14.5,<4"]
 

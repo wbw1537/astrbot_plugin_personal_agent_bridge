@@ -2,9 +2,11 @@
 
 import json
 import ssl
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -22,6 +24,12 @@ class TurnResult:
     text: str
     turn_id: str | None = None
     usage: dict | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TurnChunk:
+    kind: Literal["text_delta", "tool_preamble"]
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +169,31 @@ class PersonalAgentClient:
         input_mode: str = "text",
         timezone: str = "Asia/Shanghai",
     ) -> TurnResult:
+        async with aclosing(
+            self.stream_turn(
+                text=text,
+                session_id=session_id,
+                principal_id=principal_id,
+                origin_surface_id=origin_surface_id,
+                input_mode=input_mode,
+                timezone=timezone,
+            )
+        ) as events:
+            async for event in events:
+                if isinstance(event, TurnResult):
+                    return event
+        raise BridgeError("protocol", "Personal Agent stream closed before completion.")
+
+    async def stream_turn(
+        self,
+        *,
+        text: str,
+        session_id: str,
+        principal_id: str,
+        origin_surface_id: str,
+        input_mode: str = "text",
+        timezone: str = "Asia/Shanghai",
+    ) -> AsyncGenerator[TurnChunk | TurnResult, None]:
         payload = {
             "version": 1,
             "sessionId": session_id,
@@ -184,7 +217,8 @@ class PersonalAgentClient:
         ) as response:
             _check_status(response)
             if response.content_type == "application/json":
-                return _turn_result(_parse_object(await response.read()))
+                yield _turn_result(_parse_object(await response.read()))
+                return
             if response.content_type != "text/event-stream":
                 raise BridgeError(
                     "protocol", "Personal Agent did not send an event stream."
@@ -192,7 +226,7 @@ class PersonalAgentClient:
 
             deltas: list[str] = []
             async for name, _, raw in _read_sse(response):
-                if name not in {"text_delta", "done", "error"}:
+                if name not in {"text_delta", "tool_preamble", "done", "error"}:
                     continue
                 data = _parse_object(raw)
                 if name == "error":
@@ -208,12 +242,19 @@ class PersonalAgentClient:
                         else "Personal Agent reported an error.",
                     )
                 if name == "done":
-                    return _turn_result(
+                    yield _turn_result(
                         data, fallback="".join(deltas) if deltas else None
                     )
+                    return
+                if name == "tool_preamble":
+                    preamble = data.get("text")
+                    if isinstance(preamble, str) and preamble.strip():
+                        yield TurnChunk("tool_preamble", preamble.strip())
+                    continue
                 delta = data.get("delta")
-                if isinstance(delta, str):
+                if isinstance(delta, str) and delta:
                     deltas.append(delta)
+                    yield TurnChunk("text_delta", delta)
             raise BridgeError(
                 "protocol", "Personal Agent stream closed before completion."
             )

@@ -57,6 +57,9 @@ class Event:
     def get_platform_name(self):
         return "qq_official"
 
+    def is_private_chat(self):
+        return ":FriendMessage:" in self.unified_msg_origin
+
     def get_message_str(self):
         return self.text
 

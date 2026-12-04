@@ -8,6 +8,7 @@ AstrBot (`>=4.29.4,<5`) plugin that routes selected AstrBot personas to a standa
 
 - **Persona-scoped routing**: Resolves the active session persona via AstrBot's native `persona_manager.resolve_selected_persona`. Non-matching personas, un-woken group messages, and slash commands bypass the bridge completely.
 - **SSE turn forwarding**: Uses `Accept: text/event-stream` with strict CA certificate verification, bearer token loaded from a protected file, and `event.stop_event()` to skip AstrBot's local LLM pipeline.
+- **Streaming replies**: When AstrBot streaming is enabled, QQ Official private chats and Telegram receive text fragments and tool progress through AstrBot's native streaming response. Other chats receive a single final reply. A failed stream keeps the text already delivered and appends an interruption notice.
 - **L3 proactive push**: Background SSE subscriber with persisted `Last-Event-ID` cursor, exponential backoff reconnect, and per-UMO error isolation.
 - **Admin commands**: `/pab status`, `/pab enable`, `/pab disable`, `/pab test-push`.
 

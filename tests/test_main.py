@@ -19,7 +19,13 @@ FAIL_TARGET = "qq_official:GroupMessage:fake-other-target"
 async def make_plugin(tmp_path, token_file):
     async with AsyncExitStack() as stack:
 
-        async def create(url="http://127.0.0.1:1", persona="V-瓦莱莉", **overrides):
+        async def create(
+            url="http://127.0.0.1:1",
+            persona="V-瓦莱莉",
+            *,
+            streaming=False,
+            **overrides,
+        ):
             context = SimpleNamespace(
                 conversation_manager=SimpleNamespace(
                     get_curr_conversation_id=AsyncMock(
@@ -34,7 +40,10 @@ async def make_plugin(tmp_path, token_file):
                         return_value=(persona, None, None, False)
                     )
                 ),
-                get_config=lambda: {"wake_prefix": ["/", "!"]},
+                get_config=lambda umo=None: {
+                    "wake_prefix": ["/", "!"],
+                    "provider_settings": {"streaming_response": streaming},
+                },
                 send_message=AsyncMock(return_value=True),
             )
             plugin = PersonalAgentBridgePlugin(
@@ -57,6 +66,77 @@ async def make_plugin(tmp_path, token_file):
 
 async def invoke(handler, event):
     return [reply async for reply in handler(event)]
+
+
+class StreamResult:
+    def set_result_content_type(self, content_type):
+        self.content_type = content_type
+        return self
+
+    def set_async_stream(self, stream):
+        self.stream = stream
+        return self
+
+    def stop_event(self):
+        self.stopped = True
+        return self
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_private_qq_receives_preamble_and_delta_before_done(
+    serve, make_plugin, failed
+):
+    release = asyncio.Event()
+
+    async def turn(request):
+        response = await sse(
+            request,
+            'event: tool_preamble\ndata: {"text":"我先查一下。"}\n\n',
+            'event: text_delta\ndata: {"delta":"找到"}\n\n',
+        )
+        await release.wait()
+        tail = (
+            'event: error\ndata: {"category":"timeout","message":"private detail"}\n\n'
+            if failed
+            else 'event: text_delta\ndata: {"delta":"了。"}\n\n'
+            'event: done\ndata: {"text":"找到了。"}\n\n'
+        )
+        await response.write(tail.encode())
+        return response
+
+    url = await serve(web.post("/v1/turn", turn))
+    plugin = await make_plugin(url, streaming=True)
+    event = Event()
+    event.make_result = StreamResult
+    (result,) = await invoke(plugin.on_message, event)
+    assert result.stopped and event.is_stopped()
+    assert result.content_type == "streaming_result"
+    try:
+        async with asyncio.timeout(3):
+            assert (await anext(result.stream)).text == "我先查一下。\n\n"
+            assert (await anext(result.stream)).text == "找到"
+    finally:
+        release.set()
+    assert [chunk.text async for chunk in result.stream] == (
+        ["\n\n回复中断，请稍后再试。"] if failed else ["了。"]
+    )
+
+
+async def test_qq_group_keeps_a_single_final_reply_when_streaming_is_enabled(
+    serve, make_plugin
+):
+    async def turn(request):
+        return await sse(
+            request,
+            'event: tool_preamble\ndata: {"text":"我先查一下。"}\n\n',
+            'event: done\ndata: {"text":"找到了。"}\n\n',
+        )
+
+    url = await serve(web.post("/v1/turn", turn))
+    plugin = await make_plugin(url, streaming=True)
+    event = Event()
+    event.unified_msg_origin = "qq_official:GroupMessage:fake-group"
+    assert await invoke(plugin.on_message, event) == ["找到了。"]
 
 
 async def test_forwards_target_and_stops_before_yielding(serve, make_plugin):

@@ -2,6 +2,7 @@
 
 import json
 import re
+from contextlib import aclosing
 from hashlib import sha256
 from pathlib import Path
 
@@ -9,7 +10,11 @@ import aiohttp
 
 try:
     from .personal_agent_bridge.audio import load_audio
-    from .personal_agent_bridge.client import BridgeError, PersonalAgentClient
+    from .personal_agent_bridge.client import (
+        BridgeError,
+        PersonalAgentClient,
+        TurnResult,
+    )
     from .personal_agent_bridge.proactive import (
         ProactiveDeliveryWorker,
         deliver_to_targets,
@@ -24,7 +29,11 @@ try:
     from .personal_agent_bridge.state import BridgeStateStore
 except ImportError:
     from personal_agent_bridge.audio import load_audio
-    from personal_agent_bridge.client import BridgeError, PersonalAgentClient
+    from personal_agent_bridge.client import (
+        BridgeError,
+        PersonalAgentClient,
+        TurnResult,
+    )
     from personal_agent_bridge.proactive import (
         ProactiveDeliveryWorker,
         deliver_to_targets,
@@ -39,7 +48,12 @@ except ImportError:
     from personal_agent_bridge.state import BridgeStateStore
 
 try:
-    from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+    from astrbot.api.event import (
+        AstrMessageEvent,
+        MessageChain,
+        ResultContentType,
+        filter,
+    )
     from astrbot.api.star import Context, Star, register
 except ModuleNotFoundError as exc:
     if exc.name != "astrbot":
@@ -52,6 +66,9 @@ except ModuleNotFoundError as exc:
         def message(self, text: str):
             self.text = text
             return self
+
+    class ResultContentType:
+        STREAMING_RESULT = "streaming_result"
 
     class Context:
         pass
@@ -85,6 +102,7 @@ except ModuleNotFoundError as exc:
 
 
 _UNAVAILABLE = "Personal Agent 暂时不可用，请稍后再试。"
+_INTERRUPTED = "回复中断，请稍后再试。"
 _TEST_MESSAGE = "[Personal Agent Bridge] 主动推送连通性测试"
 
 
@@ -92,7 +110,7 @@ _TEST_MESSAGE = "[Personal Agent Bridge] 主动推送连通性测试"
     "astrbot_plugin_personal_agent_bridge",
     "wbw1537",
     "Personal Agent single-persona bridge and L3 proactive push",
-    "0.1.0",
+    "0.2.0",
 )
 class PersonalAgentBridgePlugin(Star):
     def __init__(self, context: Context, config: dict | None = None) -> None:
@@ -139,6 +157,40 @@ class PersonalAgentBridgePlugin(Star):
     async def _send_push(self, umo: str, text: str) -> bool:
         return await self.context.send_message(umo, MessageChain().message(text))
 
+    def _use_streaming(self, event: AstrMessageEvent, platform_name: str) -> bool:
+        native = platform_name == "telegram" or (
+            platform_name == "qq_official" and event.is_private_chat()
+        )
+        return native and bool(
+            self.context.get_config(umo=event.unified_msg_origin)
+            .get("provider_settings", {})
+            .get("streaming_response")
+        )
+
+    async def _stream_reply(self, **turn):
+        deltas: list[str] = []
+        sent_text = False
+        try:
+            async with aclosing(self._client.stream_turn(**turn)) as stream:
+                async for frame in stream:
+                    if isinstance(frame, TurnResult):
+                        final = frame.text.strip()
+                        if final and not "".join(deltas).strip().endswith(final):
+                            prefix = "\n\n" if deltas else ""
+                            yield MessageChain().message(prefix + frame.text)
+                        return
+                    if frame.kind == "tool_preamble":
+                        prefix = "\n\n" if deltas and sent_text else ""
+                        yield MessageChain().message(prefix + frame.text + "\n\n")
+                    else:
+                        deltas.append(frame.text)
+                        yield MessageChain().message(frame.text)
+                    sent_text = True
+        except (BridgeError, aiohttp.ClientError, TimeoutError, OSError):
+            yield MessageChain().message(
+                "\n\n" + _INTERRUPTED if sent_text else _UNAVAILABLE
+            )
+
     @filter.event_message_type(filter.EventMessageType.ALL, priority=-1000)
     async def on_message(self, event: AstrMessageEvent):
         if event_bypass_reason(
@@ -174,22 +226,35 @@ class PersonalAgentBridgePlugin(Star):
                 ).strip()
                 if not text:
                     return
-            session = sha256(event.unified_msg_origin.encode("utf-8")).hexdigest()
-            platform = re.sub(
-                r"[^a-z0-9]+", "-", event.get_platform_name().lower()
-            ).strip("-")
-            result = await self._client.send_turn(
-                text=text,
-                session_id=f"astrbot-{session}",
-                principal_id=self._config["principal_id"],
-                origin_surface_id=f"astrbot-{platform}"[:80] if platform else "astrbot",
-                input_mode="speech" if transcribe else "text",
-                timezone=self._config["timezone"],
+        except (BridgeError, aiohttp.ClientError, TimeoutError, OSError):
+            event.stop_event()
+            yield event.plain_result(_UNAVAILABLE)
+            return
+
+        session = sha256(event.unified_msg_origin.encode("utf-8")).hexdigest()
+        platform_name = event.get_platform_name().lower()
+        platform = re.sub(r"[^a-z0-9]+", "-", platform_name).strip("-")
+        turn = {
+            "text": text,
+            "session_id": f"astrbot-{session}",
+            "principal_id": self._config["principal_id"],
+            "origin_surface_id": f"astrbot-{platform}"[:80] if platform else "astrbot",
+            "input_mode": "speech" if transcribe else "text",
+            "timezone": self._config["timezone"],
+        }
+        event.stop_event()
+        if self._use_streaming(event, platform_name):
+            yield (
+                event.make_result()
+                .set_result_content_type(ResultContentType.STREAMING_RESULT)
+                .set_async_stream(self._stream_reply(**turn))
+                .stop_event()
             )
-            reply = result.text
+            return
+        try:
+            reply = (await self._client.send_turn(**turn)).text
         except (BridgeError, aiohttp.ClientError, TimeoutError, OSError):
             reply = _UNAVAILABLE
-        event.stop_event()
         yield event.plain_result(reply)
 
     @filter.command_group("pab")

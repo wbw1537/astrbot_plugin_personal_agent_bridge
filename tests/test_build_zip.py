@@ -16,7 +16,7 @@ def test_metadata_and_schema_defaults():
         "display_name: Personal Agent Bridge",
         "desc: Route selected AstrBot personas to Personal Agent and deliver L3 proactive notifications",
         "author: wbw1537",
-        "version: 0.1.0",
+        "version: 0.2.0",
         'astrbot_version: ">=4.29.4,<5"',
         "repo: https://github.com/wbw1537/astrbot_plugin_personal_agent_bridge",
     ]
