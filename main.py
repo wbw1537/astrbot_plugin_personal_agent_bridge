@@ -180,11 +180,9 @@ class PersonalAgentBridgePlugin(Star):
                             yield MessageChain().message(prefix + frame.text)
                         return
                     if frame.kind == "tool_preamble":
-                        prefix = "\n\n" if deltas and sent_text else ""
-                        yield MessageChain().message(prefix + frame.text + "\n\n")
-                    else:
-                        deltas.append(frame.text)
-                        yield MessageChain().message(frame.text)
+                        continue
+                    deltas.append(frame.text)
+                    yield MessageChain().message(frame.text)
                     sent_text = True
         except (BridgeError, aiohttp.ClientError, TimeoutError, OSError):
             yield MessageChain().message(

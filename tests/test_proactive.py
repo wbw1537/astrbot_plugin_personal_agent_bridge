@@ -277,3 +277,65 @@ async def test_worker_persists_pending_cursor_before_reconnecting(
     assert requests == [None, "1"]
     assert delivered == ["ok"]
     assert BridgeStateStore(state.path).last_seq == 1
+
+
+async def test_worker_skips_non_astrbot_channels_and_holds_cursor_on_total_failure(
+    serve,
+    make_client,
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(proactive, "_INITIAL_BACKOFF", 0.01)
+    monkeypatch.setattr(proactive, "_MAX_BACKOFF", 0.02)
+    requests = []
+    attempts = 0
+    delivered = []
+    done = asyncio.Event()
+
+    async def events(request):
+        requests.append(
+            (request.query.get("channel"), request.headers.get("Last-Event-ID"))
+        )
+        if len(requests) == 1:
+            return await sse(
+                request,
+                'id: 1\nevent: proactive\ndata: {"text":"surface only","channels":["surface"]}\n\n',
+                'id: 2\nevent: proactive\ndata: {"text":"must deliver","channels":["astrbot","surface"]}\n\n',
+            )
+        if len(requests) == 2:
+            return await sse(
+                request,
+                'id: 2\nevent: proactive\ndata: {"text":"must deliver","channels":["astrbot","surface"]}\n\n',
+            )
+        done.set()
+        return await sse(request, ": keepalive\n\n")
+
+    async def send(_umo, text):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return False
+        delivered.append(text)
+        return True
+
+    url = await serve(web.get("/v1/events/stream", events))
+    state = BridgeStateStore(tmp_path / "state.json")
+    worker = ProactiveDeliveryWorker(
+        make_client(url),
+        state,
+        principal_id="demo",
+        proactive_target_umos=[GOOD_UMO],
+        send_fn=send,
+    )
+    worker.start()
+    try:
+        await asyncio.wait_for(done.wait(), 2)
+    finally:
+        await worker.stop()
+
+    assert requests == [("astrbot", None), ("astrbot", "1"), ("astrbot", "2")]
+    assert delivered == ["must deliver"]
+    persisted = BridgeStateStore(state.path)
+    assert persisted.last_seq == 2
+    assert persisted.delivered_count == 1
+    assert persisted.failed_count == 1

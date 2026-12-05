@@ -79,7 +79,14 @@ class ProactiveDeliveryWorker:
         state = self.state_store
         if state.last_seq is not None and event.seq <= state.last_seq:
             return
-        if text := event.text.strip():
+        channels = event.raw.get("channels")
+        if isinstance(channels, list) and channels and "astrbot" not in channels:
+            state.last_seq = event.seq
+            state.last_event_at = utc_now()
+            self._state_dirty = True
+            self._save_state()
+            return
+        if (text := event.text.strip()) and self.targets:
             outcomes = await deliver_to_targets(self.send_fn, self.targets, text)
             succeeded = sum(outcomes)
             failed = len(outcomes) - succeeded
@@ -87,6 +94,10 @@ class ProactiveDeliveryWorker:
             state.failed_count += failed
             if failed:
                 state.last_error = "Proactive delivery failed."
+            if succeeded == 0 and failed > 0:
+                state.last_event_at = utc_now()
+                self._save_state()
+                raise _DeliveryError("Proactive delivery failed for all targets.")
         state.last_seq = event.seq
         state.last_event_at = utc_now()
         self._state_dirty = True
@@ -124,6 +135,8 @@ class ProactiveDeliveryWorker:
                 self.last_disconnect_error = (
                     "Could not persist the Personal Agent event cursor."
                 )
+            except _DeliveryError:
+                self.last_disconnect_error = "Proactive delivery failed."
             except Exception:
                 self.last_disconnect_error = "Personal Agent event stream unavailable."
             finally:
@@ -141,4 +154,8 @@ class ProactiveDeliveryWorker:
 
 
 class _StateWriteError(Exception):
+    pass
+
+
+class _DeliveryError(Exception):
     pass

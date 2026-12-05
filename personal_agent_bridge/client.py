@@ -292,14 +292,18 @@ class PersonalAgentClient:
         *,
         principal_id: str,
         after_seq: int | None = None,
+        channel: str | None = "astrbot",
         on_open: Callable[[], None] | None = None,
     ) -> AsyncIterator[ProactiveEvent]:
         headers = self._headers("text/event-stream")
         if after_seq is not None:
             headers["Last-Event-ID"] = str(after_seq)
+        params = {"principal": principal_id}
+        if channel:
+            params["channel"] = channel
         async with self._http().get(
             f"{self.agent_url}/v1/events/stream",
-            params={"principal": principal_id},
+            params=params,
             headers=headers,
             ssl=self._agent_ssl(),
             timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=90),

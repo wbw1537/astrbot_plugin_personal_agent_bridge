@@ -167,6 +167,7 @@ async def test_event_subscription_replays_from_last_event_id(serve, make_client)
         assert request.headers["Authorization"] == f"Bearer {TEST_TOKEN}"
         assert request.headers["Accept"] == "text/event-stream"
         assert request.query["principal"] == "demo_test"
+        assert request.query["channel"] == "astrbot"
         cursor = request.headers.get("Last-Event-ID")
         requests.append(cursor)
         return await sse(

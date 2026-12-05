@@ -83,7 +83,7 @@ class StreamResult:
 
 
 @pytest.mark.parametrize("failed", [False, True])
-async def test_private_qq_receives_preamble_and_delta_before_done(
+async def test_private_qq_strips_tool_preamble_and_streams_delta_before_done(
     serve, make_plugin, failed
 ):
     release = asyncio.Event()
@@ -113,7 +113,6 @@ async def test_private_qq_receives_preamble_and_delta_before_done(
     assert result.content_type == "streaming_result"
     try:
         async with asyncio.timeout(3):
-            assert (await anext(result.stream)).text == "我先查一下。\n\n"
             assert (await anext(result.stream)).text == "找到"
     finally:
         release.set()
